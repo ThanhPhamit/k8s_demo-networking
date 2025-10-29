@@ -1,0 +1,23 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: users-deployment
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: users
+  template:
+    metadata:
+      labels:
+        app: users
+    spec:
+      containers:
+        - name: users-container
+          image: public.ecr.aws/f8b5p3m8/kube-demo-users:latest
+          ports:
+            - containerPort: 8080
+          env:
+            - name: AUTH_ADDRESS
+              # value: '10.96.178.72'
+              value: 'auth-service.default'
