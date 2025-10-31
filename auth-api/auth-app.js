@@ -1,37 +1,33 @@
 const express = require('express');
 const bodyParser = require('body-parser');
 
+const authRoutes = require('./routes/auth-routes');
+
 const app = express();
 
 app.use(bodyParser.json());
 
-app.get('/verify-token/:token', (req, res) => {
-  const token = req.params.token;
-
-  // dummy verification!
-  if (token === 'abcdefgh') {
-    return res.status(200).json({ message: 'Valid token.', uid: 'u1' });
-  }
-  res.status(401).json({ message: 'Token invalid.' });
+app.use((req, res, next) => {
+  res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Access-Control-Allow-Methods', 'POST,GET,OPTIONS');
+  res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+  next();
 });
 
-app.get('/token/:hashedPassword/:enteredPassword', (req, res) => {
-  const hashedPassword = req.params.hashedPassword;
-  const enteredPassword = req.params.enteredPassword;
+app.use(authRoutes);
 
-  // dummy password verification!
-  if (hashedPassword === enteredPassword + '_hash') {
-    const token = 'phamvanthanhttt';
-    return res.status(200).json({ message: 'Token created.', token: token });
+app.use((err, req, res, next) => {
+  console.log(err);
+  let code = 500;
+  let message = 'Something went wrong.';
+  if (err.code) {
+    code = err.code;
   }
-  res.status(401).json({ message: 'Passwords do not match.' });
-});
 
-app.get('/hashed-password/:password', (req, res) => {
-  // dummy hashed pw generation!
-  const enteredPassword = req.params.password;
-  const hashedPassword = enteredPassword + '_hash';
-  res.status(200).json({ hashedPassword: hashedPassword });
+  if (err.message) {
+    message = err.message;
+  }
+  res.status(code).json({ message: message });
 });
 
 app.listen(80);

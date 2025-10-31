@@ -1,3 +1,16 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: frontend-service
+spec:
+  selector:
+    app: frontend
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 80
+  type: LoadBalancer
+---
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,6 +27,6 @@ spec:
     spec:
       containers:
         - name: frontend-container
-          image: public.ecr.aws/f8b5p3m8/kube-demo-frontend:latest
+          image: public.ecr.aws/phamvanthanh/kube-demo-frontend:latest
           ports:
             - containerPort: 80

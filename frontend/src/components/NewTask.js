@@ -21,26 +21,36 @@ function NewTask(props) {
   }
 
   return (
-    <form onSubmit={submitForm}>
+    <form onSubmit={submitForm} className='new-task-form'>
       <div className='form-control'>
-        <label htmlFor='title'>Title</label>
+        <label htmlFor='title'>📌 Task Title</label>
         <input
           type='text'
           id='title'
           onChange={(event) => setEnteredTitle(event.target.value)}
           value={enteredTitle}
-        ></input>
+          placeholder='Enter task title...'
+          disabled={props.isLoading}
+        />
       </div>
       <div className='form-control'>
-        <label htmlFor='text'>Text</label>
-        <input
-          type='text'
+        <label htmlFor='text'>📝 Description</label>
+        <textarea
           id='text'
+          rows='3'
           onChange={(event) => setEnteredText(event.target.value)}
           value={enteredText}
-        ></input>
+          placeholder='Enter task description...'
+          disabled={props.isLoading}
+        />
       </div>
-      <button type='submit'>Add Task</button>
+      <button
+        type='submit'
+        className='btn btn-primary'
+        disabled={props.isLoading}
+      >
+        {props.isLoading ? '⏳ Adding...' : '➕ Add Task'}
+      </button>
     </form>
   );
 }

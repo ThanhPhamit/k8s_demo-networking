@@ -1,0 +1,53 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: tasks-service
+spec:
+  selector:
+    app: tasks
+  ports:
+    - protocol: TCP
+      port: 80
+      targetPort: 8000
+  type: ClusterIP
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: tasks-deployment
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: tasks
+  template:
+    metadata:
+      labels:
+        app: tasks
+    spec:
+      initContainers:
+        - name: init-tasks-file
+          image: busybox:latest
+          command: ['sh', '-c', 'touch /app/data/tasks.txt']
+          volumeMounts:
+            - name: shared-storage
+              mountPath: /app/data
+              subPath: tasks
+      containers:
+        - name: tasks-container
+          image: public.ecr.aws/phamvanthanh/kube-demo-tasks:latest
+          ports:
+            - containerPort: 8000
+          env:
+            - name: AUTH_ADDRESS
+              value: 'auth-service.default'
+            - name: TASKS_FOLDER
+              value: 'data'
+          volumeMounts:
+            - name: shared-storage
+              mountPath: /app/data
+              subPath: tasks
+      volumes:
+        - name: shared-storage
+          persistentVolumeClaim:
+            claimName: shared-efs-pvc

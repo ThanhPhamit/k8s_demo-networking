@@ -2,17 +2,48 @@ version: "3"
 services:
   auth:
     build: ./auth-api
+    container_name: auth-service
+    ports:
+      - "3000:80"
+    environment:
+      TOKEN_KEY: "${TOKEN_KEY}"
+    networks:
+      - app-network
+
   users:
     build: ./users-api
+    container_name: users-service
     environment:
-      AUTH_ADDRESS: auth
+      AUTH_ADDRESS: auth:80
       AUTH_SERVICE_SERVICE_HOST: auth
+      MONGODB_CONNECTION_URI: "${MONGODB_CONNECTION_URI}"
+      LOG_DIR: "/app/users"
     ports:
       - "8080:8080"
+    volumes:
+      - users-logs:/app/users
+    depends_on:
+      - auth
+    networks:
+      - app-network
+
   tasks:
     build: ./tasks-api
+    container_name: tasks-service
     ports:
       - "8000:8000"
     environment:
       TASKS_FOLDER: tasks
-      AUTH_ADDRESS: auth
+      AUTH_ADDRESS: auth:80
+    depends_on:
+      - auth
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge
+
+volumes:
+  users-logs:
+    driver: local
