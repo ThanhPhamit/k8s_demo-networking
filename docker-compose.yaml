@@ -1,5 +1,18 @@
 version: "3"
 services:
+  mongo:
+    image: mongo:8.2
+    container_name: mongo-service
+    ports:
+      - "27017:27017"
+    environment:
+      MONGO_INITDB_ROOT_USERNAME: "${MONGO_INITDB_ROOT_USERNAME}"
+      MONGO_INITDB_ROOT_PASSWORD: "${MONGO_INITDB_ROOT_PASSWORD}"
+    volumes:
+      - mongo-data:/data/db
+    networks:
+      - app-network
+
   auth:
     build: ./auth-api
     container_name: auth-service
@@ -16,7 +29,7 @@ services:
     environment:
       AUTH_ADDRESS: auth:80
       AUTH_SERVICE_SERVICE_HOST: auth
-      MONGODB_CONNECTION_URI: "${MONGODB_CONNECTION_URI}"
+      MONGODB_CONNECTION_URI: "mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongo:27017/usersdb?authSource=admin"
       LOG_DIR: "/app/users"
     ports:
       - "8080:8080"
@@ -24,6 +37,7 @@ services:
       - users-logs:/app/users
     depends_on:
       - auth
+      - mongo
     networks:
       - app-network
 
@@ -40,10 +54,38 @@ services:
     networks:
       - app-network
 
+  nginx-gateway:
+    build: ./nginx-gateway
+    container_name: nginx-gateway
+    ports:
+      - "8888:80"
+    depends_on:
+      - auth
+      - users
+      - tasks
+    networks:
+      - app-network
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost/health"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 5s
+
+  frontend:
+    build: ./frontend
+    container_name: frontend-service
+    ports:
+      - "3001:80"
+    networks:
+      - app-network
+
 networks:
   app-network:
     driver: bridge
 
 volumes:
+  mongo-data:
+    driver: local
   users-logs:
     driver: local

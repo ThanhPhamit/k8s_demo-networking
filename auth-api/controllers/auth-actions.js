@@ -25,10 +25,17 @@ const verifyPasswordHash = async (password, hashedPassword) => {
     }
 };
 
-const createToken = () => {
-    return jwt.sign({}, process.env.TOKEN_KEY, {
-        expiresIn: '1h',
-    });
+const createToken = (userId, email) => {
+    return jwt.sign(
+        {
+            userId: userId || 'unknown',
+            email: email || 'unknown@example.com'
+        },
+        process.env.TOKEN_KEY,
+        {
+            expiresIn: '1h',
+        }
+    );
 };
 
 const verifyToken = (token) => {
@@ -45,20 +52,26 @@ const getHashedPassword = async (req, res, next) => {
         const hashedPassword = await createPasswordHash(rawPassword);
         res.status(200).json({ hashed: hashedPassword });
     } catch (err) {
-        next(err);
+        // Convert JWT errors to a 401 so NGINX auth_request returns 401 (not 500)
+        const error = new Error('Could not verify token.');
+        error.code = 401;
+        return next(error);
     }
 };
 
 const getToken = async (req, res, next) => {
     const password = req.body.password;
     const hashedPassword = req.body.hashedPassword;
+    const userId = req.body.userId;
+    const email = req.body.email;
+
     try {
         await verifyPasswordHash(password, hashedPassword);
     } catch (err) {
         return next(err);
     }
 
-    const token = createToken();
+    const token = createToken(userId, email);
 
     res.status(200).json({ token });
 };
@@ -75,10 +88,22 @@ const verifyTokenFromParam = (req, res, next) => {
     const token = req.params.token;
 
     try {
-        verifyToken(token);
-        res.status(200).json({ message: 'Valid token.', uid: 'u1' });
+        const decoded = jwt.verify(token, process.env.TOKEN_KEY);
+
+        // Set headers for NGINX Gateway to forward to backend services
+        res.setHeader('X-User-Id', decoded.userId || 'u1');
+        res.setHeader('X-User-Email', decoded.email || 'user@example.com');
+
+        res.status(200).json({
+            message: 'Valid token.',
+            uid: decoded.userId || 'u1',
+            email: decoded.email || 'user@example.com'
+        });
     } catch (err) {
-        next(err);
+        // Return 401 for invalid/expired tokens so NGINX auth_request returns 401
+        return res.status(401).json({
+            message: 'Invalid or expired token.'
+        });
     }
 };
 

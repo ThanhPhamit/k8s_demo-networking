@@ -1,0 +1,14 @@
+---
+# EBS Storage Class for dynamic provisioning
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: ebs-sc
+provisioner: ebs.csi.aws.com
+volumeBindingMode: WaitForFirstConsumer
+parameters:
+  type: gp3 # General Purpose SSD (gp3) - cost-effective, good performance
+  fsType: ext4
+  encrypted: 'true' # Enable encryption at rest
+reclaimPolicy: Retain # Keep EBS volume when PVC is deleted
+allowVolumeExpansion: true # Allow resizing volumes

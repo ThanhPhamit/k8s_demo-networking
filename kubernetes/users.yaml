@@ -4,7 +4,8 @@ metadata:
   name: mongodb-secret
 type: Opaque
 stringData:
-  mongodb-uri: '${MONGODB_CONNECTION_URI}'
+  # Local MongoDB connection string (uses variables from .env)
+  mongodb-uri: 'mongodb://${MONGO_INITDB_ROOT_USERNAME}:${MONGO_INITDB_ROOT_PASSWORD}@mongo-service:27017/usersdb?authSource=admin'
 ---
 apiVersion: v1
 kind: Service
@@ -17,7 +18,7 @@ spec:
     - protocol: TCP
       port: 80
       targetPort: 8080
-  type: LoadBalancer
+  type: ClusterIP
 ---
 apiVersion: apps/v1
 kind: Deployment

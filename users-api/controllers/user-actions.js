@@ -69,7 +69,7 @@ const getHashedPassword = async (password) => {
     }
 };
 
-const getTokenForUser = async (password, hashedPassword) => {
+const getTokenForUser = async (password, hashedPassword, userId, email) => {
     console.log(password, hashedPassword);
     try {
         const response = await axios.post(
@@ -77,6 +77,8 @@ const getTokenForUser = async (password, hashedPassword) => {
             {
                 password: password,
                 hashedPassword: hashedPassword,
+                userId: userId,
+                email: email,
             }
         );
         return response.data.token;
@@ -163,7 +165,12 @@ const verifyUser = async (req, res, next) => {
 
     try {
         console.log(password, existingUser);
-        const token = await getTokenForUser(password, existingUser.password);
+        const token = await getTokenForUser(
+            password,
+            existingUser.password,
+            existingUser.id,
+            existingUser.email
+        );
         await writeLog(`User logged in: ${email}`);
         res.status(200).json({ token: token, userId: existingUser.id });
     } catch (err) {
@@ -175,6 +182,20 @@ const verifyUser = async (req, res, next) => {
 // New function to get logs
 const getLogs = async (req, res, next) => {
     try {
+        // Get user info from headers (set by NGINX Gateway after authentication)
+        const userId = req.headers['x-user-id'];
+        const userEmail = req.headers['x-user-email'];
+
+        if (!userId || !userEmail) {
+            const error = createError(
+                'Unauthorized: Missing user information.',
+                401
+            );
+            return next(error);
+        }
+
+        console.log(`User ${userEmail} (${userId}) requesting logs`);
+
         const limit = parseInt(req.query.limit) || 100; // Default to last 100 lines
 
         // Check if log file exists
@@ -183,7 +204,8 @@ const getLogs = async (req, res, next) => {
         } catch (err) {
             return res.status(200).json({
                 logs: [],
-                message: 'No logs available yet.'
+                message: 'No logs available yet.',
+                requestedBy: userEmail
             });
         }
 
@@ -197,7 +219,8 @@ const getLogs = async (req, res, next) => {
         res.status(200).json({
             logs: recentLogs,
             total: logLines.length,
-            showing: recentLogs.length
+            showing: recentLogs.length,
+            requestedBy: userEmail
         });
     } catch (err) {
         const error = createError(

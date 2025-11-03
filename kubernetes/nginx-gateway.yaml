@@ -1,0 +1,304 @@
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: nginx-gateway-config
+  namespace: default
+data:
+  nginx.conf: |
+    user nginx;
+    worker_processes auto;
+    error_log /var/log/nginx/error.log warn;
+    pid /var/run/nginx.pid;
+
+    events {
+        worker_connections 1024;
+        use epoll;
+    }
+
+    http {
+        include /etc/nginx/mime.types;
+        default_type application/octet-stream;
+
+        # Logging format
+        log_format main '$remote_addr - $remote_user [$time_local] "$request" '
+                        '$status $body_bytes_sent "$http_referer" '
+                        '"$http_user_agent" "$http_x_forwarded_for" '
+                        'rt=$request_time uct=$upstream_connect_time '
+                        'uht=$upstream_header_time urt=$upstream_response_time';
+
+        access_log /var/log/nginx/access.log main;
+
+        # Performance settings
+        sendfile on;
+        tcp_nopush on;
+        tcp_nodelay on;
+        keepalive_timeout 65;
+        types_hash_max_size 2048;
+        client_max_body_size 10M;
+
+        # Gzip compression
+        gzip on;
+        gzip_vary on;
+        gzip_proxied any;
+        gzip_comp_level 6;
+        gzip_types text/plain text/css text/xml text/javascript 
+                   application/json application/javascript application/xml+rss;
+
+        # Rate limiting zones
+        limit_req_zone $binary_remote_addr zone=general:10m rate=100r/s;
+        limit_req_zone $binary_remote_addr zone=auth:10m rate=10r/s;
+        limit_req_zone $binary_remote_addr zone=api:10m rate=50r/s;
+
+        # API response cache
+        proxy_cache_path /var/cache/nginx/api_cache 
+                         levels=1:2 
+                         keys_zone=api_cache:10m 
+                         max_size=100m 
+                         inactive=60m 
+                         use_temp_path=off;
+
+        # Include upstream and server configurations
+        include /etc/nginx/conf.d/*.conf;
+    }
+
+  upstream.conf: |
+    # Backend service upstreams
+    upstream auth_backend {
+        server auth-service:80;
+        keepalive 32;
+    }
+
+    upstream users_backend {
+        server users-service:80;
+        keepalive 32;
+    }
+
+    upstream tasks_backend {
+        server tasks-service:80;
+        keepalive 32;
+    }
+
+  api-gateway.conf: |
+    server {
+        listen 80;
+        server_name _;
+
+        # Health check endpoint
+        location /health {
+            access_log off;
+            return 200 "healthy\n";
+            add_header Content-Type text/plain;
+        }
+
+        # Internal auth subrequest location
+        location = /auth {
+            internal;
+            # Extract token from Authorization header
+            set $token "";
+            if ($http_authorization ~* "^Bearer (.+)$") {
+                set $token $1;
+            }
+            
+            # Return 401 if no token provided
+            if ($token = "") {
+                return 401 '{"error": "No authorization token provided"}';
+            }
+            
+            proxy_pass http://auth_backend/verify-token/$token;
+            proxy_pass_request_body off;
+            proxy_set_header Content-Length "";
+            proxy_set_header X-Original-URI $request_uri;
+            proxy_connect_timeout 5s;
+            proxy_read_timeout 5s;
+        }
+
+        # Authentication endpoints (no auth required)
+        location ~ ^/api/(login|signup)$ {
+            limit_req zone=auth burst=5 nodelay;
+            
+            proxy_pass http://users_backend;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+        }
+
+        # User logs endpoint (requires auth)
+        location /api/logs {
+            # Authentication
+            auth_request /auth;
+            auth_request_set $auth_user_id $upstream_http_x_user_id;
+            auth_request_set $auth_user_email $upstream_http_x_user_email;
+            
+            # Rate limiting
+            limit_req zone=api burst=20 nodelay;
+            
+            # Forward authenticated user info to backend
+            proxy_pass http://users_backend;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-User-Id $auth_user_id;
+            proxy_set_header X-User-Email $auth_user_email;
+        }
+
+        # Tasks API endpoints (requires auth)
+        location /api/tasks {
+            # Authentication
+            auth_request /auth;
+            auth_request_set $auth_user_id $upstream_http_x_user_id;
+            auth_request_set $auth_user_email $upstream_http_x_user_email;
+            
+            # Rate limiting
+            limit_req zone=api burst=20 nodelay;
+            
+            # Caching for GET requests
+            proxy_cache api_cache;
+            proxy_cache_methods GET;
+            proxy_cache_key "$scheme$request_method$host$request_uri$auth_user_id";
+            proxy_cache_valid 200 1m;
+            proxy_cache_use_stale error timeout updating http_500 http_502 http_503 http_504;
+            proxy_cache_background_update on;
+            proxy_cache_lock on;
+            add_header X-Cache-Status $upstream_cache_status;
+            
+            # Bypass cache for non-GET methods
+            proxy_cache_bypass $request_method != GET;
+            proxy_no_cache $request_method != GET;
+            
+            # Forward authenticated user info to backend
+            proxy_pass http://tasks_backend;
+            proxy_http_version 1.1;
+            proxy_set_header Connection "";
+            proxy_set_header Host $host;
+            proxy_set_header X-Real-IP $remote_addr;
+            proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+            proxy_set_header X-Forwarded-Proto $scheme;
+            proxy_set_header X-User-Id $auth_user_id;
+            proxy_set_header X-User-Email $auth_user_email;
+            
+            # Timeouts
+            proxy_connect_timeout 10s;
+            proxy_send_timeout 30s;
+            proxy_read_timeout 30s;
+        }
+
+        # Catch-all for other API requests
+        location /api/ {
+            limit_req zone=general burst=50 nodelay;
+            return 404 '{"error": "API endpoint not found"}\n';
+            add_header Content-Type application/json;
+        }
+
+        # Default location
+        location / {
+            return 404 '{"error": "Not found"}\n';
+            add_header Content-Type application/json;
+        }
+    }
+
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: nginx-gateway-service
+  namespace: default
+spec:
+  type: ClusterIP
+  selector:
+    app: nginx-gateway
+  ports:
+    - port: 80
+      targetPort: 80
+      protocol: TCP
+
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: nginx-gateway
+  namespace: default
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: nginx-gateway
+  template:
+    metadata:
+      labels:
+        app: nginx-gateway
+    spec:
+      containers:
+        - name: nginx-gateway
+          image: nginx:1.25-alpine
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 80
+          volumeMounts:
+            - name: nginx-config
+              mountPath: /etc/nginx/nginx.conf
+              subPath: nginx.conf
+            - name: nginx-config
+              mountPath: /etc/nginx/conf.d/upstream.conf
+              subPath: upstream.conf
+            - name: nginx-config
+              mountPath: /etc/nginx/conf.d/api-gateway.conf
+              subPath: api-gateway.conf
+            - name: cache
+              mountPath: /var/cache/nginx
+          resources:
+            requests:
+              memory: '128Mi'
+              cpu: '100m'
+            limits:
+              memory: '256Mi'
+              cpu: '200m'
+          livenessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 10
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
+          readinessProbe:
+            httpGet:
+              path: /health
+              port: 80
+            initialDelaySeconds: 5
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+      volumes:
+        - name: nginx-config
+          configMap:
+            name: nginx-gateway-config
+        - name: cache
+          emptyDir: {}
+
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: nginx-gateway-hpa
+  namespace: default
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: nginx-gateway
+  minReplicas: 1
+  maxReplicas: 10
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: 70

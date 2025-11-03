@@ -4,7 +4,7 @@
 
 ```bash
 # Login to AWS ECR Public
-aws ecr-public get-login-password --region us-east-1 | docker login --username AWS --password-stdin public.ecr.aws/phamvanthanh
+aws ecr-public get-login-password --region us-east-1 --profile dev01-mfa | docker login --username AWS --password-stdin public.ecr.aws/phamvanthanh
 ```
 
 ## Quick Commands (Copy & Paste)

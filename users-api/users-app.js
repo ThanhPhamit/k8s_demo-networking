@@ -15,7 +15,8 @@ app.use((req, res, next) => {
   next();
 });
 
-app.use(userRoutes);
+// Mount routes with /api prefix for Ingress
+app.use('/api', userRoutes);
 
 app.use((err, req, res, next) => {
   let code = 500;

@@ -3,7 +3,6 @@ const fs = require('fs');
 
 const express = require('express');
 const bodyParser = require('body-parser');
-const axios = require('axios');
 
 const filePath = path.join(__dirname, process.env.TASKS_FOLDER, 'tasks.txt');
 
@@ -24,54 +23,60 @@ app.use((req, res, next) => {
   next();
 });
 
-const extractAndVerifyToken = async (headers) => {
-  if (!headers.authorization) {
-    throw new Error('No token provided.');
-  }
-  const token = headers.authorization.split(' ')[1]; // expects Bearer TOKEN
+// Middleware to extract user info from headers (set by NGINX Gateway)
+// This is optional validation - NGINX Gateway already authenticated the request
+const extractUserInfo = (req, res, next) => {
+  const userId = req.headers['x-user-id'];
+  const userEmail = req.headers['x-user-email'];
 
-  const response = await axios.get(`http://${process.env.AUTH_ADDRESS}/verify-token/${token}`);
-  return response.data.uid;
+  if (!userId || !userEmail) {
+    return res.status(401).json({
+      message: 'Unauthorized: Missing user information headers.'
+    });
+  }
+
+  // Attach user info to request object for use in routes
+  req.user = { id: userId, email: userEmail };
+  console.log(`Request from user: ${userEmail} (ID: ${userId})`);
+  next();
 };
 
-app.get('/tasks', async (req, res) => {
-  try {
-    const uid = await extractAndVerifyToken(req.headers); // we don't really need the uid
-    fs.readFile(filePath, (err, data) => {
-      if (err) {
-        console.log(err);
-        return res.status(500).json({ message: 'Loading the tasks failed.' });
-      }
-      const strData = data.toString();
-      const entries = strData.split('TASK_SPLIT');
-      entries.pop(); // remove last, empty entry
-      console.log(entries);
-      const tasks = entries.map((json) => JSON.parse(json));
-      res.status(200).json({ message: 'Tasks loaded.', tasks: tasks });
+app.get('/api/tasks', extractUserInfo, (req, res) => {
+  fs.readFile(filePath, (err, data) => {
+    if (err) {
+      console.log(err);
+      return res.status(500).json({ message: 'Loading the tasks failed.' });
+    }
+    const strData = data.toString();
+    const entries = strData.split('TASK_SPLIT');
+    entries.pop(); // remove last, empty entry
+    console.log(entries);
+    const tasks = entries.map((json) => JSON.parse(json));
+    res.status(200).json({
+      message: 'Tasks loaded.',
+      tasks: tasks,
+      user: req.user.email
     });
-  } catch (err) {
-    console.log(err);
-    return res.status(401).json({ message: err.message || 'Failed to load tasks.' });
-  }
+  });
 });
 
-app.post('/tasks', async (req, res) => {
-  try {
-    const uid = await extractAndVerifyToken(req.headers); // we don't really need the uid
-    const text = req.body.text;
-    const title = req.body.title;
-    const task = { title, text };
-    const jsonTask = JSON.stringify(task);
-    fs.appendFile(filePath, jsonTask + 'TASK_SPLIT', (err) => {
-      if (err) {
-        console.log(err);
-        return res.status(500).json({ message: 'Storing the task failed.' });
-      }
-      res.status(201).json({ message: 'Task stored.', createdTask: task });
-    });
-  } catch (err) {
-    return res.status(401).json({ message: 'Could not verify token.' });
-  }
+app.post('/api/tasks', extractUserInfo, (req, res) => {
+  const text = req.body.text;
+  const title = req.body.title;
+  const task = {
+    title,
+    text,
+    createdBy: req.user.email,
+    userId: req.user.id
+  };
+  const jsonTask = JSON.stringify(task);
+  fs.appendFile(filePath, jsonTask + 'TASK_SPLIT', (err) => {
+    if (err) {
+      console.log(err);
+      return res.status(500).json({ message: 'Storing the task failed.' });
+    }
+    res.status(201).json({ message: 'Task stored.', createdTask: task });
+  });
 });
 
 app.listen(8000);
